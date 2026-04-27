@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Geck Inspect — built by breeders</title>
+<meta name="description" content="Breeding management for crested gecko keepers and breeders. Built by Tennys Crested Geckos.">
+
+<!-- 
+========================================================================
+GECK INSPECT — COLD FUNNEL CHATBOT (Standalone)
+========================================================================
+PURPOSE
+  Single-page site you send cold-outreach traffic to. Runs the SPIN
+  dialogue agent from the sales funnel as a chat experience. Captures
+  conversations to Supabase. Escalates buying signals to Tennyson.
+
+DEPLOYMENT
+  1. Create a Supabase Edge Function named "chat" (code comments below
+     show what it should contain)
+  2. Set ANTHROPIC_API_KEY as a Supabase secret
+  3. Create Supabase tables: conversations, messages (schema below)
+  4. Replace SUPABASE_URL and SUPABASE_ANON_KEY constants below
+  5. Deploy to Vercel: drop this file + vercel.json in a repo, connect,
+     deploy. Point try.geck-inspect.com at it.
+
+WHAT'S INTENTIONAL ABOUT THE DESIGN
+  - Not bright/happy SaaS. Dark editorial feel, like a serious hobbyist 
+    site. Breeders trust this aesthetic.
+  - Chat is the primary interface, not a widget. The whole page IS the 
+    conversation.
+  - Zero stock photography. Typography-forward. 
+  - No pricing on the page — forces conversation, which is the funnel's 
+    entire point.
+========================================================================
+-->
+
+<style>
+/* ========== DESIGN TOKENS ========== */
+:root {
+  --ink: #0d0b08;         /* near-black, warm */
+  --paper: #f4efe6;       /* cream, warm */
+  --moss: #3d4a2a;        /* deep moss green */
+  --moss-bright: #7a8f4f; /* highlighted moss */
+  --rust: #a04b2a;        /* accent, for buttons & emphasis */
+  --smoke: #2a2620;       /* dark card background */
+  --dust: #8a8374;        /* muted body text */
+  --line: rgba(244, 239, 230, 0.08);
+  
+  --serif: 'Fraunces', 'EB Garamond', Georgia, serif;
+  --sans: 'Inter Tight', 'Helvetica Neue', Helvetica, sans-serif;
+  --mono: 'JetBrains Mono', 'Courier New', monospace;
+}
+
+/* ========== RESET ========== */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  font-family: var(--sans);
+  background: var(--ink);
+  color: var(--paper);
+  line-height: 1.5;
+  font-size: 16px;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ========== BACKGROUND TEXTURE ========== */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image: 
+    radial-gradient(circle at 20% 30%, rgba(122, 143, 79, 0.08), transparent 40%),
+    radial-gradient(circle at 80% 70%, rgba(160, 75, 42, 0.06), transparent 40%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='0.9' seed='5'/%3E%3CfeColorMatrix values='0 0 0 0 0.05 0 0 0 0 0.04 0 0 0 0 0.03 0 0 0 0.4 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.5;
+  pointer-events: none;
+  z-index: 0;
+  mix-blend-mode: overlay;
+}
+
+/* ========== LAYOUT ========== */
+.container {
+  position: relative;
+  z-index: 1;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 40px 24px 80px;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ========== HEADER ========== */
+.brand {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 60px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand-name {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+  font-style: italic;
+}
+
+.brand-meta {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dust);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* ========== HERO ========== */
+.hero {
+  margin-bottom: 48px;
+  animation: fadeUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.hero-eyebrow {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--moss-bright);
+  margin-bottom: 16px;
+}
+
+.hero-headline {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: clamp(36px, 7vw, 56px);
+  line-height: 1.05;
+  letter-spacing: -0.025em;
+  margin-bottom: 24px;
+}
+
+.hero-headline em {
+  font-style: italic;
+  color: var(--moss-bright);
+}
+
+.hero-sub {
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--dust);
+  max-width: 540px;
+}
+
+/* ========== CHAT CONTAINER ========== */
+.chat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--smoke);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  overflow: hidden;
+  animation: fadeUp 1s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
+}
+
+.chat-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(13, 11, 8, 0.4);
+}
+
+.chat-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--moss), var(--rust));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 18px;
+  color: var(--paper);
+}
+
+.chat-who {
+  flex: 1;
+}
+
+.chat-who-name {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.chat-who-desc {
+  font-size: 11px;
+  color: var(--dust);
+  font-family: var(--mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.chat-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--moss-bright);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.chat-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--moss-bright);
+  animation: pulse 2s ease-in-out infinite;
+}
+
+/* ========== MESSAGES ========== */
+.messages {
+  flex: 1;
+  padding: 24px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 300px;
+  max-height: 500px;
+}
+
+.msg {
+  max-width: 85%;
+  padding: 12px 16px;
+  border-radius: 4px;
+  font-size: 15px;
+  line-height: 1.5;
+  animation: msgIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.msg-bot {
+  background: rgba(244, 239, 230, 0.04);
+  border: 1px solid var(--line);
+  color: var(--paper);
+  align-self: flex-start;
+  border-top-left-radius: 0;
+}
+
+.msg-user {
+  background: var(--rust);
+  color: var(--paper);
+  align-self: flex-end;
+  border-bottom-right-radius: 0;
+}
+
+.msg-typing {
+  display: flex;
+  gap: 4px;
+  padding: 16px;
+  align-self: flex-start;
+}
+
+.msg-typing span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dust);
+  animation: bounce 1.4s ease-in-out infinite;
+}
+
+.msg-typing span:nth-child(2) { animation-delay: 0.15s; }
+.msg-typing span:nth-child(3) { animation-delay: 0.3s; }
+
+/* ========== INPUT ========== */
+.input-bar {
+  border-top: 1px solid var(--line);
+  padding: 16px 20px;
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  background: rgba(13, 11, 8, 0.2);
+}
+
+.input-field {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--paper);
+  font-family: var(--sans);
+  font-size: 15px;
+  resize: none;
+  outline: none;
+  padding: 8px 0;
+  max-height: 120px;
+  line-height: 1.4;
+}
+
+.input-field::placeholder {
+  color: var(--dust);
+}
+
+.input-send {
+  background: var(--rust);
+  color: var(--paper);
+  border: none;
+  padding: 10px 18px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.2s ease;
+  border-radius: 2px;
+  font-weight: 500;
+}
+
+.input-send:hover { background: #b85838; }
+.input-send:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* ========== FOOTER ========== */
+.foot {
+  margin-top: 40px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dust);
+  letter-spacing: 0.05em;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.foot a {
+  color: var(--dust);
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.foot a:hover { color: var(--moss-bright); }
+
+/* ========== HANDOFF STATE ========== */
+.handoff-banner {
+  margin-top: 16px;
+  padding: 14px 18px;
+  background: rgba(122, 143, 79, 0.1);
+  border: 1px solid rgba(122, 143, 79, 0.3);
+  border-radius: 2px;
+  font-size: 13px;
+  line-height: 1.5;
+  animation: fadeUp 0.5s ease;
+}
+
+.handoff-banner strong {
+  color: var(--moss-bright);
+  font-weight: 500;
+}
+
+/* ========== ANIMATIONS ========== */
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes msgIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+@keyframes bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.5; }
+  30% { transform: translateY(-6px); opacity: 1; }
+}
+
+/* ========== MOBILE ========== */
+@media (max-width: 600px) {
+  .container { padding: 24px 16px 60px; }
+  .hero-headline { font-size: clamp(32px, 9vw, 44px); }
+  .messages { min-height: 240px; max-height: 420px; }
+  .msg { max-width: 90%; }
+}
+
+/* ========== TYPOGRAPHY LOAD ========== */
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,400;0,500;1,400;1,500&family=Inter+Tight:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap');
+</style>
+</head>
+<body>
+
+<div class="container">
+
+  <!-- Brand -->
+  <header class="brand">
+    <div class="brand-name">Geck Inspect</div>
+    <div class="brand-meta">by Tennys Crested Geckos</div>
+  </header>
+
+  <!-- Hero -->
+  <section class="hero">
+    <div class="hero-eyebrow">— for serious breeders</div>
+    <h1 class="hero-headline">
+      Breeding management<br>
+      <em>built by a breeder.</em>
+    </h1>
+    <p class="hero-sub">
+      Instead of a pitch, I'd rather ask you a few questions about your setup — 
+      figure out if what I've built is actually useful for you. Two minutes, 
+      and either way you'll leave with something worth knowing.
+    </p>
+  </section>
+
+  <!-- Chat -->
+  <section class="chat">
+    <div class="chat-header">
+      <div class="chat-avatar">T</div>
+      <div class="chat-who">
+        <div class="chat-who-name">Tennyson</div>
+        <div class="chat-who-desc">Breeder · Salt Lake City</div>
+      </div>
+      <div class="chat-status">
+        <span class="chat-status-dot"></span>
+        <span>Online</span>
+      </div>
+    </div>
+    
+    <div class="messages" id="messages">
+      <!-- Messages injected by JS -->
+    </div>
+    
+    <div class="input-bar">
+      <textarea 
+        id="input" 
+        class="input-field" 
+        placeholder="Type your reply..." 
+        rows="1"
+        autocomplete="off"
+      ></textarea>
+      <button id="send" class="input-send">Send</button>
+    </div>
+  </section>
+
+  <div id="handoff" class="handoff-banner" style="display:none;">
+    <strong>Got it — I'll reach out personally.</strong> Drop your email below 
+    and I'll be in touch within 24 hours with a real answer (not a templated one).
+  </div>
+
+  <!-- Footer -->
+  <footer class="foot">
+    <div>Geck Inspect · 2026</div>
+    <div>
+      <a href="https://tennyscrestedgeckos.com" target="_blank">Tennys Crested Geckos</a>
+      &nbsp;·&nbsp;
+      <a href="mailto:tennysontaggart@gmail.com">Email Tennyson</a>
+    </div>
+  </footer>
+
+</div>
+
+<script>
+/* ========================================================================
+   CHAT CONTROLLER
+   ======================================================================== */
+
+// Replace these with your actual Supabase project values
+const SUPABASE_URL = 'https://YOUR_PROJECT.supabase.co';
+const SUPABASE_FUNCTION_URL = `${SUPABASE_URL}/functions/v1/chat`;
+const SUPABASE_ANON_KEY = 'YOUR_ANON_KEY_HERE';
+
+// Conversation state
+let conversationId = null;
+let spinStage = 'S';  // Start in Situation stage
+let messageHistory = [];
+let isWaiting = false;
+let isHandoff = false;
+
+// DOM refs
+const messagesEl = document.getElementById('messages');
+const inputEl = document.getElementById('input');
+const sendBtn = document.getElementById('send');
+const handoffEl = document.getElementById('handoff');
+
+// ---- Initial message from Tennyson ----
+const OPENERS = [
+  "Hey — thanks for clicking through. Before I tell you anything about what I've built, I'd rather hear about your setup. How many animals are you running right now, and what are you using to keep track of them?",
+  "Appreciate you checking this out. Quick question before I pitch anything — what's your current system for tracking your collection? Spreadsheet, notebook, memory?",
+  "Hey, Tennyson here. I'd rather not do the standard product spiel. Tell me about your operation — how many geckos, what morphs you focus on, how you're currently keeping records?"
+];
+
+function init() {
+  // Generate a local conversation ID (will be upgraded to real UUID by backend)
+  conversationId = 'tmp_' + Math.random().toString(36).slice(2, 11);
+  
+  // Pick a random opener so it doesn't feel canned to repeat visitors
+  const opener = OPENERS[Math.floor(Math.random() * OPENERS.length)];
+  
+  // Delay for realism
+  showTyping();
+  setTimeout(() => {
+    removeTyping();
+    addMessage(opener, 'bot');
+    messageHistory.push({ role: 'assistant', content: opener });
+  }, 1200);
+  
+  // Auto-resize textarea
+  inputEl.addEventListener('input', () => {
+    inputEl.style.height = 'auto';
+    inputEl.style.height = Math.min(inputEl.scrollHeight, 120) + 'px';
+  });
+  
+  // Send on Enter (Shift+Enter for newline)
+  inputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
+  });
+  
+  sendBtn.addEventListener('click', handleSend);
+}
+
+function addMessage(text, who) {
+  const div = document.createElement('div');
+  div.className = 'msg msg-' + who;
+  div.textContent = text;
+  messagesEl.appendChild(div);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function showTyping() {
+  const div = document.createElement('div');
+  div.className = 'msg msg-bot msg-typing';
+  div.id = 'typing';
+  div.innerHTML = '<span></span><span></span><span></span>';
+  messagesEl.appendChild(div);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function removeTyping() {
+  const t = document.getElementById('typing');
+  if (t) t.remove();
+}
+
+async function handleSend() {
+  const text = inputEl.value.trim();
+  if (!text || isWaiting || isHandoff) return;
+  
+  addMessage(text, 'user');
+  messageHistory.push({ role: 'user', content: text });
+  inputEl.value = '';
+  inputEl.style.height = 'auto';
+  
+  isWaiting = true;
+  sendBtn.disabled = true;
+  showTyping();
+  
+  try {
+    const response = await callClaude(text);
+    removeTyping();
+    
+    if (response.handoff) {
+      // Handoff signaled — show the handoff message then the banner
+      addMessage(response.reply, 'bot');
+      messageHistory.push({ role: 'assistant', content: response.reply });
+      triggerHandoff();
+    } else {
+      addMessage(response.reply, 'bot');
+      messageHistory.push({ role: 'assistant', content: response.reply });
+      spinStage = response.new_stage || spinStage;
+    }
+  } catch (err) {
+    removeTyping();
+    addMessage(
+      "Sorry — something hiccuped on my end. Can you tell me a bit more about your setup? Or if it's easier, email me directly at tennysontaggart@gmail.com.",
+      'bot'
+    );
+    console.error('Chat error:', err);
+  } finally {
+    isWaiting = false;
+    sendBtn.disabled = false;
+  }
+}
+
+async function callClaude(latestMessage) {
+  /* 
+    This calls your Supabase Edge Function which holds the Anthropic API key.
+    The Edge Function code (deno/typescript) should be:
+    
+    import { serve } from "https://deno.land/std/http/server.ts";
+    import Anthropic from "npm:@anthropic-ai/sdk";
+    
+    serve(async (req) => {
+      const { messages, spinStage, conversationId } = await req.json();
+      const anthropic = new Anthropic({ apiKey: Deno.env.get("ANTHROPIC_API_KEY") });
+      
+      const response = await anthropic.messages.create({
+        model: "claude-opus-4-7",
+        max_tokens: 1024,
+        system: CONVERSATIONALIST_SYSTEM_PROMPT, // from PROMPT_LIBRARY.md
+        messages: messages
+      });
+      
+      // Parse the JSON response (the prompt asks for JSON format)
+      const rawText = response.content[0].text;
+      const parsed = JSON.parse(rawText);
+      
+      // Log to Supabase database
+      await logConversation(conversationId, messages, parsed);
+      
+      return new Response(JSON.stringify(parsed), {
+        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+      });
+    });
+  */
+  
+  const response = await fetch(SUPABASE_FUNCTION_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
+    },
+    body: JSON.stringify({
+      messages: messageHistory,
+      spinStage: spinStage,
+      conversationId: conversationId
+    })
+  });
+  
+  if (!response.ok) throw new Error('API error: ' + response.status);
+  return await response.json();
+}
+
+function triggerHandoff() {
+  isHandoff = true;
+  sendBtn.disabled = true;
+  inputEl.disabled = true;
+  inputEl.placeholder = 'Conversation paused — email below for Tennyson to follow up';
+  handoffEl.style.display = 'block';
+  handoffEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  
+  // Optionally: replace the handoff banner with an actual email form
+  // that posts to Supabase and triggers an email notification to Tennyson
+}
+
+// Start
+init();
+
+/* 
+========================================================================
+LOCAL DEVELOPMENT / TESTING MODE
+========================================================================
+If you want to test the UI without Supabase set up, uncomment the block 
+below. It mocks the API response so you can see the flow.
+
+async function callClaude(latestMessage) {
+  await new Promise(r => setTimeout(r, 1000 + Math.random() * 800));
+  const mockResponses = [
+    { reply: "Got it, spreadsheet it is. Honest question — has it ever let you down? Like missed a pairing, lost track of a clutch, anything like that?", new_stage: "P" },
+    { reply: "That's exactly the kind of thing I ran into. What's that worth to you when it happens — like if a buyer asks for lineage and you can't verify it quickly?", new_stage: "I" },
+    { reply: "Makes sense. If you could pull any animal's full history in 5 seconds with a buyer watching, would that change how you sell?", new_stage: "N" },
+    { reply: "Appreciate you walking me through that. Last thing — want to try it? Free tier, no card needed.", handoff: true }
+  ];
+  return mockResponses[Math.min(messageHistory.filter(m => m.role === 'user').length - 1, 3)];
+}
+*/
+</script>
+
+</body>
+</html>
